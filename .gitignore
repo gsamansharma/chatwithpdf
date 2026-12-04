@@ -1,5 +1,6 @@
 .env
 .venv/
+.fastapicloud/
 __pycache__/
 *.pyc
 .pytest_cache/

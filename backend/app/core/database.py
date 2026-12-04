@@ -1,6 +1,7 @@
 """Async SQLAlchemy engine, session factory, and pgvector initialization."""
 
 from collections.abc import AsyncGenerator
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -13,9 +14,34 @@ class Base(DeclarativeBase):
     """Declarative base for all ORM models."""
 
 
+def _normalize_asyncpg_url(url: str) -> str:
+    """Ensure DATABASE_URL uses postgresql+asyncpg and asyncpg-compatible query params."""
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    elif url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+
+    parsed = urlparse(url)
+    params = parse_qs(parsed.query, keep_blank_values=True)
+    changed = False
+    if "sslmode" in params:
+        sslmode = params.pop("sslmode")[0]
+        if "ssl" not in params and sslmode:
+            params["ssl"] = [sslmode]
+        changed = True
+    if "channel_binding" in params:
+        params.pop("channel_binding")
+        changed = True
+
+    if not changed:
+        return url
+    new_query = urlencode(params, doseq=True)
+    return urlunparse(parsed._replace(query=new_query))
+
+
 settings = get_settings()
 engine = create_async_engine(
-    settings.database_url,
+    _normalize_asyncpg_url(settings.database_url),
     pool_size=10,
     max_overflow=20,
     pool_pre_ping=True,
