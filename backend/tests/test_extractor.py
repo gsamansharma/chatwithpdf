@@ -34,7 +34,30 @@ def test_extract_pages_rejects_unsupported_extension():
 def test_extract_pages_image_ocr_gracefully_handles_blank_image(monkeypatch):
     buf = BytesIO()
     Image.new("RGB", (50, 50), color="white").save(buf, format="PNG")
-    monkeypatch.setattr("app.services.extractor.pytesseract.image_to_string", lambda _img: "  ")
+    monkeypatch.setattr("app.services.extractor._ocr_image", lambda _img: "")
     pages, total = extract_pages("scan.png", buf.getvalue())
     assert pages == []
     assert total == 1
+
+
+def test_extract_pages_falls_back_to_ocr_space(monkeypatch):
+    buf = BytesIO()
+    Image.new("RGB", (100, 40), color="white").save(buf, format="PNG")
+
+    monkeypatch.setattr("app.services.extractor.shutil.which", lambda _cmd: None)
+
+    class _FakeResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "IsErroredOnProcessing": False,
+                "ParsedResults": [{"ParsedText": "Invoice #1234"}],
+            }
+
+    monkeypatch.setattr("app.services.extractor.httpx.post", lambda *_a, **_kw: _FakeResp())
+    pages, total = extract_pages("receipt.png", buf.getvalue())
+    assert total == 1
+    assert len(pages) == 1
+    assert pages[0].text == "Invoice #1234"

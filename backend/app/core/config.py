@@ -37,6 +37,7 @@ class Settings(BaseSettings):
 
     # Upload & Rate limits
     max_upload_mb: int = 25
+    ocr_space_api_key: str = "helloworld"
     rate_limit_requests: int = 30
     rate_limit_window_seconds: int = 60
 

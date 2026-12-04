@@ -1,15 +1,75 @@
 """PDF and image text extraction with page-aware chunking."""
 
 import os
+import shutil
 from dataclasses import dataclass
 from io import BytesIO
 
+import httpx
 import pytesseract
 from PIL import Image
 from pypdf import PdfReader
 
+from app.core.config import get_settings
+
 SUPPORTED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"}
 SUPPORTED_EXTENSIONS = {".pdf"} | SUPPORTED_IMAGE_EXTENSIONS
+OCR_SPACE_ENDPOINT = "https://api.ocr.space/parse/image"
+OCR_SPACE_MAX_BYTES = 950 * 1024
+
+
+def _prepare_ocr_payload(image: Image.Image) -> tuple[str, bytes, str]:
+    """Encode image under OCR.space's 1 MB free-tier limit."""
+    buf = BytesIO()
+    rgb = image.convert("RGB")
+    rgb.save(buf, format="PNG")
+    if buf.tell() <= OCR_SPACE_MAX_BYTES:
+        return "upload.png", buf.getvalue(), "image/png"
+
+    quality = 85
+    while quality >= 40:
+        buf = BytesIO()
+        rgb.save(buf, format="JPEG", quality=quality, optimize=True)
+        if buf.tell() <= OCR_SPACE_MAX_BYTES:
+            return "upload.jpg", buf.getvalue(), "image/jpeg"
+        quality -= 15
+
+    rgb.thumbnail((1600, 1600))
+    buf = BytesIO()
+    rgb.save(buf, format="JPEG", quality=75, optimize=True)
+    return "upload.jpg", buf.getvalue(), "image/jpeg"
+
+
+def _ocr_with_ocr_space(image: Image.Image) -> str:
+    """Extract text from an image using OCR.space free API."""
+    api_key = get_settings().ocr_space_api_key
+    if not api_key:
+        raise ValueError("Image OCR is unavailable (OCR_SPACE_API_KEY is not configured).")
+
+    fname, payload, mime = _prepare_ocr_payload(image)
+    response = httpx.post(
+        OCR_SPACE_ENDPOINT,
+        headers={"apikey": api_key},
+        data={"language": "eng", "OCREngine": "2", "scale": "true"},
+        files={"file": (fname, payload, mime)},
+        timeout=30.0,
+    )
+    response.raise_for_status()
+    body = response.json()
+    if body.get("IsErroredOnProcessing"):
+        errors = body.get("ErrorMessage") or ["OCR processing failed."]
+        msg = errors[0] if isinstance(errors, list) else str(errors)
+        raise ValueError(f"OCR error: {msg}")
+
+    results = body.get("ParsedResults") or []
+    return "\n".join(r.get("ParsedText", "").strip() for r in results).strip()
+
+
+def _ocr_image(image: Image.Image) -> str:
+    """Extract text using local tesseract if installed, else OCR.space API."""
+    if shutil.which("tesseract"):
+        return pytesseract.image_to_string(image).strip()
+    return _ocr_with_ocr_space(image)
 
 
 @dataclass(slots=True)
@@ -49,7 +109,7 @@ def extract_pages(filename: str, data: bytes) -> tuple[list[PageText], int]:
 
     # Image OCR path
     image = Image.open(BytesIO(data))
-    text = pytesseract.image_to_string(image).strip()
+    text = _ocr_image(image)
     pages = [PageText(page_number=1, text=text)] if text else []
     return pages, 1
 
