@@ -1,78 +1,99 @@
-# Chat With PDF File
+# ChatWithPDF
 
-Chat With PDF File is a Streamlit-based application that allows users to chat with a conversational AI model trained on PDF documents. The chatbot extracts information from uploaded PDF files and answers user questions using the **Groq API**.
-<https://chat-with-pdf-file.streamlit.app/>
+> **Fast, decoupled Document RAG Studio built with Preact, FastAPI, PostgreSQL (`pgvector`), Redis, and Groq.**
 
+---
 
-## Features
+## Architecture
 
-- **PDF Upload:** Users can upload multiple PDF files.
-- **Text Extraction:** Extracts text from uploaded PDF files.
-- **Conversational AI:** Uses the **Groq** conversational AI model to answer user questions.
-- **Chat Interface:** Provides a chat interface to interact with the chatbot.
+```
+Browser (Preact + Tailwind)
+        │
+        ▼
+Nginx / Vite Proxy (:3000 / :5173)
+        │  /api/* (REST + SSE)
+        ▼
+FastAPI Backend (:8000, Python 3.13 + uv)
+   ├── FastEmbed (BAAI/bge-small-en-v1.5, ONNX singleton)
+   ├── pypdf + pytesseract (PDF & Image OCR)
+   └── AsyncGroq (Token-by-token SSE streaming)
+        │
+        ├──► PostgreSQL 16 + pgvector (HNSW vector index + chat history)
+        └──► Redis 7 (Sliding-window rate limiting)
+```
 
-## Get Started
+---
 
-### Prerequisites
+## Repository Structure
 
-- Python 3.13+
-- [uv](https://github.com/astral-sh/uv) (for dependency management)
+```
+chatwithpdf/
+├── backend/              # FastAPI + SQLAlchemy + pgvector + Groq RAG API
+├── frontend/             # Preact + Vite + TypeScript + Tailwind CSS UI
+├── docs/                 # Architecture documentation
+├── plan/                 # Renewal plan & engineering notes
+├── compose.yaml          # Full production stack (Postgres, Redis, Backend, Frontend)
+├── compose.dev.yaml      # Local dev overrides (Postgres + Redis only)
+└── .env.example          # Environment variable template
+```
 
-### Installation
+---
 
-1. **Clone the Repository:**
+## Quickstart
 
-   ```bash
-   git clone https://github.com/gsamansharma/chatwithpdf.git
-   cd chatwithpdf
-   ```
+### 1. Configure Environment
 
-2. **Install Dependencies:**
+```bash
+cp .env.example .env
+# Set GROQ_API_KEY in .env (and optionally GROQ_MODEL, e.g. openai/gpt-oss-120b or openai/gpt-oss-20b)
+```
 
-   ```bash
-   uv sync
-   ```
+### 2A. Run Full Stack with Docker Compose
 
-3. **Set up Environment Variables:**
-   - Create a `.env` file in the root directory.
-   - Add your Groq API key and Model.
+```bash
+docker compose up -d --build
+```
 
-   ```env
-   GROQ_API_KEY=your_groq_api_key_here
-   GROQ_MODEL=llama-3.1-8b-instant
-   ```
-   > You can get your API key from [Groq Console](https://console.groq.com/).
+- **Web App:** <http://localhost:3000>
+- **Backend API / Docs:** <http://localhost:8000/docs>
 
-4. **Run the Application:**
+### 2B. Run Locally for Development
 
-   ```bash
-   uv run streamlit run app.py
-   ```
+```bash
+# 1. Start Postgres (pgvector) & Redis
+docker compose -f compose.yaml -f compose.dev.yaml up -d
 
-5. **Usage:**
-   - Upload PDF files using the sidebar.
-   - Click "Submit & Process".
-   - Chat with your documents!
+# 2. Start FastAPI backend
+cd backend
+uv sync
+uv run uvicorn app.main:app --reload --port 8000
 
-## Project Structure
+# 3. Start Preact frontend (in another terminal)
+cd frontend
+pnpm install
+pnpm dev
+```
 
-- `app.py`: Main application script.
-- `.env`: Environment variables.
-- `pyproject.toml`: Project configuration and dependencies.
-- `README.md`: Documentation.
+Open <http://localhost:5173>.
 
-## Dependencies
+---
 
-Managed via `uv` in `pyproject.toml`. Key dependencies include:
-- `streamlit`
-- `langchain`
-- `langchain-groq`
-- `chromadb`
-- `faiss-cpu`
-- `sentence-transformers`
+## Testing & Verification
 
-## Acknowledgments
+```bash
+# Backend tests & linter
+cd backend
+uv run pytest -v
+uv run ruff check .
 
-- [Groq](https://groq.com/): For providing the underlying language model API.
-- [Streamlit](https://streamlit.io/): For the user interface framework.
-- [LangChain](https://langchain.com/): For the LLM orchestration.
+# Frontend typecheck & production build
+cd frontend
+pnpm run build
+```
+
+---
+
+## Cloud Deployment
+
+- **Backend ([FastAPI Cloud](https://fastapicloud.com/)):** `cd backend && uv run fastapi cloud deploy` (set `GROQ_API_KEY`, `DATABASE_URL`, and optional `REDIS_URL` / `OCR_SPACE_API_KEY`).
+- **Frontend ([Cloudflare Workers](https://workers.cloudflare.com/)):** `cd frontend && pnpm run build && npx wrangler deploy` (set `BACKEND_URL` in Cloudflare Workers variables/secrets).
