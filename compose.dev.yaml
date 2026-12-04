@@ -1,0 +1,16 @@
+# Local development: run only Postgres + Redis in Docker,
+# then run backend (`uv run uvicorn app.main:app --reload`) and frontend (`pnpm dev`) natively.
+services:
+  postgres:
+    ports:
+      - "5432:5432"
+
+  redis:
+    ports:
+      - "6379:6379"
+
+  backend:
+    profiles: ["full"]
+
+  frontend:
+    profiles: ["full"]
