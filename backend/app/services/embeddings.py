@@ -17,7 +17,7 @@ class EmbeddingService:
     def load(self) -> None:
         """Synchronously load the embedding model into memory."""
         if self._model is None:
-            self._model = TextEmbedding(model_name=self.model_name)
+            self._model = TextEmbedding(model_name=self.model_name, threads=1)
 
     @property
     def is_ready(self) -> bool:
@@ -28,7 +28,7 @@ class EmbeddingService:
         if self._model is None:
             self.load()
         assert self._model is not None
-        return [vec.tolist() for vec in self._model.embed(texts)]
+        return [vec.tolist() for vec in self._model.embed(texts, batch_size=4)]
 
     async def embed_texts(self, texts: list[str]) -> list[list[float]]:
         """Embed a batch of texts in a worker thread."""
